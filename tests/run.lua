@@ -1,6 +1,7 @@
 -- Run from the repository root with nvim --headless -u NONE -i NONE -l tests/run.lua
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 vim.env.SHELL = "/bin/sh"
+vim.g.maplocalleader = ","
 
 local panes = { ["block:editor"] = "nvim" }
 local launches, closed, sent, messages = {}, {}, {}, {}
@@ -135,14 +136,15 @@ local function check_commands(enabled)
     assert(vim.fn.exists(":" .. name) == 0, name)
   end
   assert((vim.fn.exists(":RexR") == 2) == enabled)
-  assert((vim.fn.maparg("rexr", "c", true, true).buffer == 1) == enabled)
+  assert(vim.fn.maparg("rexr", "c", true) == "")
   for _, map in ipairs({ { "n", ",," }, { "n", ",e" }, { "x", ",e" } }) do
-    assert(vim.fn.maparg(map[2], map[1], false, true).buffer ~= 1, map[2])
+    assert((vim.fn.maparg(map[2], map[1], false, true).buffer == 1) == enabled, map[2])
   end
 end
 check_commands(true)
 vim.bo.filetype = "python"
-check_commands(false)
+assert(vim.fn.exists(":RexR") == 2 and vim.fn.maparg(",,", "n") == "")
+assert(vim.fn.maparg(",ds", "n", false, true).buffer == 1)
 vim.bo.filetype = "r"
 check_commands(true)
 run("RexR send", "not running SSH")
@@ -203,12 +205,14 @@ run("RexR send", "not running R")
 assert(#sent == 7)
 
 -- Load a fresh setup with user-chosen keys, including an existing R buffer.
+vim.api.nvim_clear_autocmds({ group = "RexR" })
+r_buffer()
 package.loaded.rex_r = nil
 require("rex_r").setup({
   server = "", editor_block = "block:editor",
-  mappings = { line = ",l", paragraph = ",p", selection = ",s" },
+  mappings = { defaults = false, prefix = "", line = ",l", paragraph = ",p", selection = ",s" },
 })
-check_commands(true)
+assert(vim.fn.exists(":RexR") == 2 and vim.fn.maparg(",ss", "n") == "")
 run("RexR link block:4")
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { "x <- 5", "print(x)", "", "y <- 3" })
 run("normal gg0,l")
@@ -231,7 +235,7 @@ local active_splits, active_closes = #splits, #closed
 run("RexR", "R is already running")
 assert(#splits == active_splits and #closed == active_closes and #sent == 12)
 run("1,2RexR send print(x)", "either a line range or an R expression")
-run("RexR sendx 1", "Use :rexr to start R")
+run("RexR sendx 1", "Use :RexR to start R")
 panes["block:4"] = "bash"
 run("RexR send grDevices::dev.new()", "not running R")
 panes["block:4"] = "R"
@@ -356,7 +360,7 @@ run("RexR send")
 assert(sent[#sent] == "block:10")
 local closes = #closed
 run("RexR restart @missing", "Unknown host")
-run("RexR restart @", "Use :rexr restart @host")
+run("RexR restart @", "Use :RexR restart @host")
 run("RexR send")
 assert(#closed == closes and #launches == 10 and sent[#sent] == "block:10")
 panes["block:10"] = nil
@@ -382,24 +386,22 @@ run("RexR link block:manual")
 local submits = #sent
 run("RexR restart @studio")
 assert(hosts["block:16"] == "studio" and #sent == submits and panes["block:manual"] == "R")
--- Exercise the lowercase spelling through Neovim's command line.
+-- Exercise commands and ranges through Neovim’s command line.
 local function type_keys(keys)
   vim.api.nvim_feedkeys(keys .. "\r", "xt", false)
   assert(vim.wait(1500, function() return pending == 0 end, 1))
 end
 r_buffer()
-type_keys(":rexr restart @local")
+type_keys(":RexR restart @local")
 assert(panes["block:17"] == "R" and not hosts["block:17"])
-type_keys(":rexr link block:manual")
+type_keys(":RexR link block:manual")
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { "iris", "mtcars", "cars" })
-type_keys(":1,2 rexr send")
+type_keys(":1,2 RexR send")
 assert(sent[#sent] == "block:manual" and payload == "iris\nmtcars")
-type_keys("2GVj:rexr send")
+type_keys("2GVj:RexR send")
 assert(payload == "mtcars\ncars")
-type_keys("gg:rexr send tibble::glimpse(<object>)")
+type_keys("gg:RexR send tibble::glimpse(<object>)")
 assert(payload == "tibble::glimpse(iris)")
-type_keys(":let g:abbreviation_test = 'rexr '")
-assert(vim.g.abbreviation_test == "rexr ")
 assert(vim.deep_equal(vim.fn.getcompletion("RexR re", "cmdline"), { "restart" }))
 run("1,2RexR restart", "accepts a range")
 assert(#launches == 17)
@@ -436,13 +438,10 @@ assert(#sent == before_object)
 cursor('print("<object>")', "print")
 run("RexR send")
 assert(payload == 'print("<object>")')
-vim.cmd("cnoreabbrev <buffer> rexr replacement")
 vim.bo.filetype = "python"
-assert(vim.fn.maparg("rexr", "c", true) == "replacement")
 
 -- User-defined mappings share the command's send path and filetype lifetime.
 package.loaded.rex_r = nil
-vim.g.maplocalleader = ","
 local attached, hovered = {}, nil
 local literal = [[cat("<CR> | 100%")]]
 local plugin = require("rex_r")
@@ -489,8 +488,8 @@ run("normal ,O", "cursor on an R object")
 assert(#sent == sends)
 vim.keymap.set("n", ",p", "<Nop>", { buffer = true })
 vim.bo.filetype = "python"
-check_commands(false)
-for _, lhs in ipairs({ ",sl", ",sr", ",dl", ",O", ",h" }) do
+assert(vim.fn.maparg(",dl", "n", false, true).desc == "load all")
+for _, lhs in ipairs({ ",sl", ",sr", ",O", ",h" }) do
   assert(vim.fn.maparg(lhs, "n") == "", lhs)
 end
 assert(vim.fn.maparg(",p", "n") == "<Nop>")
@@ -498,7 +497,7 @@ vim.api.nvim_set_current_buf(first_buf)
 run("normal ,dl")
 assert(sent[#sent] == launched)
 
--- Bare :rexr starts after a console exits and leaves existing processes alone.
+-- Bare :RexR starts after a console exits and leaves existing processes alone.
 package.loaded.rex_r = nil
 require("rex_r").setup({ server = "", editor_block = "block:editor" })
 r_buffer()
@@ -510,7 +509,7 @@ end
 local starts, stops = #launches, #closed
 run("1,2RexR", "accepts a range")
 assert(#launches == starts)
-type_keys(":rexr")
+run("normal ,ss")
 assert(#launches == starts + 1)
 local default_command = "'/test R/bin/R' --no-save --no-restore --quiet"
 assert(messages[#messages]:find("R command: " .. default_command, 1, true))
@@ -531,4 +530,104 @@ require("rex_r").setup({ server = "", editor_block = "block:editor", command = l
 r_buffer()
 run("RexR")
 assert(launches[#launches] == launch and messages[#messages]:find("R command: " .. launch, 1, true))
+
+-- Default keys and which-key groups work with no mapping configuration.
+local groups = {}
+package.loaded["which-key"] = { add = function(spec)
+  groups[spec.buffer] = {}
+  for _, entry in ipairs(spec) do groups[spec.buffer][entry[1]] = entry.group end
+end }
+local function fresh(opts)
+  vim.api.nvim_clear_autocmds({ group = "RexR" })
+  vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
+  package.loaded.rex_r = nil
+  require("rex_r").setup(vim.tbl_extend("force", { server = "", editor_block = "block:editor" }, opts or {}))
+end
+fresh({ command = launch })
+local yaml = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_name(yaml, "_pkgdown.yml")
+vim.bo.filetype = "yaml"
+vim.api.nvim_set_current_line("template: bootstrap")
+vim.keymap.set("n", ",dc", "<Nop>", { buffer = true })
+local yaml_tick = vim.api.nvim_buf_get_changedtick(yaml)
+local r1 = r_buffer()
+for _, suffix in ipairs({ "ss", "sl", "sr", "sq", ",", "e", "h", "H", "o", "O",
+  "dc", "dd", "de", "dl", "dm", "dr", "ds", "dt", "gg", "gx" }) do
+  assert(vim.fn.maparg("," .. suffix, "n", false, true).buffer == 1, suffix)
+end
+assert(vim.fn.maparg(",e", "x", false, true).buffer == 1)
+assert(groups[r1]["<localleader>s"] == "session" and groups[r1]["<localleader>g"] == "graphics")
+vim.api.nvim_set_current_buf(yaml)
+assert(vim.fn.exists(":RexR") == 0 and vim.fn.maparg(",ds", "n") == "")
+vim.api.nvim_set_current_buf(r1)
+run("RexR link block:manual")
+vim.api.nvim_set_current_buf(yaml)
+assert(groups[yaml]["<localleader>d"] == "devtools" and not groups[yaml]["<localleader>s"])
+assert(vim.fn.maparg(",dc", "n") == "<Nop>")
+for _, suffix in ipairs({ "ss", "sl", "sr", "sq", ",", "e", "h", "H", "o", "O" }) do
+  assert(vim.fn.maparg("," .. suffix, "n") == "", suffix)
+end
+assert(vim.fn.maparg(",e", "x") == "")
+run("normal ,ds")
+assert(sent[#sent] == "block:manual" and payload == "devtools::build_site()")
+run("RexR send getwd()")
+assert(payload == "getwd()" and vim.api.nvim_buf_get_changedtick(yaml) == yaml_tick)
+local count = #sent
+for _, command in ipairs({ "RexR", "RexR send", "%RexR send", "RexR restart", "RexR link" }) do
+  run(command, "Outside R buffers")
+end
+run("RexR send print(<object>)", "Use <object> in an R buffer")
+assert(#sent == count)
+
+-- A launched console and an explicit link coexist. Returning to the same YAML
+-- buffer follows the last R buffer visited, even after a restart.
+local r2 = r_buffer()
+vim.cmd("normal ,ss")
+vim.api.nvim_set_current_buf(yaml)
+assert(vim.wait(1500, function() return pending == 0 end, 1))
+run("normal ,dt")
+assert(sent[#sent] == "block:" .. #launches and payload == "devtools::test()")
+vim.api.nvim_set_current_buf(r2)
+run("normal ,sr")
+vim.api.nvim_set_current_buf(yaml)
+run("normal ,ds")
+assert(sent[#sent] == "block:" .. #launches)
+vim.api.nvim_set_current_buf(r1)
+vim.api.nvim_set_current_buf(yaml)
+run("normal ,ds")
+assert(sent[#sent] == "block:manual")
+panes["block:manual"] = "bash"
+count = #sent
+run("normal ,ds", "not running R")
+assert(#sent == count)
+vim.api.nvim_buf_delete(r1, { force = true })
+run("normal ,ds")
+assert(sent[#sent] == "block:" .. #launches)
+vim.api.nvim_buf_delete(r2, { force = true })
+assert(vim.fn.exists(":RexR") == 0 and vim.fn.maparg(",ds", "n") == "")
+assert(vim.fn.maparg(",dc", "n") == "<Nop>")
+
+fresh({ command = launch, mappings = {
+  start = "go", quit = false, build_site = "db", which_key = false,
+  custom = { { "dt", "testthat::test_local()" }, { "f", "str(<object>)" } },
+} })
+local remapped = r_buffer()
+assert(not groups[remapped] and vim.fn.maparg(",ss", "n") == "" and vim.fn.maparg(",sq", "n") == "")
+run("normal ,go")
+vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
+vim.bo.filetype = "markdown"
+assert(vim.fn.maparg(",ds", "n") == "" and vim.fn.maparg(",f", "n") == "")
+run("normal ,db")
+assert(payload == "devtools::build_site()")
+run("normal ,dt")
+assert(payload == "testthat::test_local()")
+vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(false, true))
+assert(vim.fn.exists(":RexR") == 0)
+
+fresh({ mappings = false, other_buffers = false })
+r_buffer()
+assert(vim.fn.maparg(",ss", "n") == "" and vim.fn.maparg(",ds", "n") == "")
+run("RexR link block:16")
+vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
+assert(vim.fn.exists(":RexR") == 0)
 print("Rex R regression tests passed")

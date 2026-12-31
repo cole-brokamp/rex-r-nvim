@@ -129,19 +129,8 @@ function M.setup(opts)
   if opts.host ~= nil and (type(opts.host) ~= "string" or vim.trim(opts.host) == "") then
     error("rex_r: host must be a Rex host label or ID")
   end
-  local mappings = type(opts.mappings) == "table" and opts.mappings or {}
-  local prefix = mappings.prefix or ""
-  local custom = mappings.custom or {}
-  if type(prefix) ~= "string" or type(custom) ~= "table" or not vim.islist(custom) then
-    error("rex_r: mappings.prefix must be a string and mappings.custom must be a list")
-  end
-  for i, entry in ipairs(custom) do
-    if type(entry) ~= "table" or type(entry[1]) ~= "string" or entry[1] == ""
-      or not (type(entry[2]) == "function" or (type(entry[2]) == "string" and vim.trim(entry[2]) ~= ""))
-      or (entry.desc ~= nil and type(entry.desc) ~= "string") then
-      error(("rex_r: mappings.custom[%d] needs { keys, R code or Lua function, desc = ... }"):format(i))
-    end
-  end
+  local mappings = require("rex_r.mappings")
+  local keys = mappings.resolve(opts.mappings)
   if opts.on_attach ~= nil and type(opts.on_attach) ~= "function" then
     error("rex_r: on_attach must be a function")
   end
@@ -158,6 +147,8 @@ function M.setup(opts)
   local buffer_links = {}
   local linking = {}
   local attached = {}
+  local recent_r = {}
+  local refresh
   local pending = {}
   local launching = false
 
@@ -184,6 +175,13 @@ function M.setup(opts)
     end)
   end
 
+  -- Resolve at send time so an already-open YAML file follows changes of console.
+  local function source_buffer()
+    for _, buf in ipairs(recent_r) do
+      if buffer_links[buf] or console then return buf end
+    end
+  end
+
   local function link(buf, id, ssh_only)
     if launching then return notify("Wait for R to finish starting or restarting.") end
     if linking[buf] then return notify("Finish choosing a Rex pane first.") end
@@ -195,9 +193,10 @@ function M.setup(opts)
         consoles[id] = consoles[id] or { block = id, host = host }
         buffer_links[buf] = consoles[id]
       end
+      refresh(vim.api.nvim_get_current_buf())
     end
     if id ~= "" then
-      if not id:match("^block:[%w%-]+$") then return notify("Run :rexr link without an ID to choose a pane.") end
+      if not id:match("^block:[%w%-]+$") then return notify("Run :RexR link without an ID to choose a pane.") end
       if id == editor then return notify("Choose a pane other than this editor.") end
       return select_pane(id, ssh_only)
     end
@@ -225,7 +224,7 @@ function M.setup(opts)
         if not pane then
           if #choices == 0 then
             choose(nil)
-            return notify(ssh_only and "No SSH panes found." or "No R console found. Run :rexr to open one.")
+            return notify(ssh_only and "No SSH panes found." or "No R console found. Run :RexR to open one.")
           end
           return vim.ui.select(choices, {
             prompt = "Choose a pane running R",
@@ -278,7 +277,7 @@ function M.setup(opts)
     if launching then return notify("Wait for R to finish starting or restarting.") end
     if not session then return notify("Start Neovim in Rex or configure the Rex session.") end
     local target = buffer_links[buf] or console
-    if not target then return notify("Run :rexr to open R, or :rexr link to select a pane.") end
+    if not target then return notify("Run :RexR to open R, or :RexR link to select a pane.") end
     pending[#pending + 1] = { target = target, code = code }
     if #pending == 1 then dispatch() end
   end
@@ -381,7 +380,7 @@ function M.setup(opts)
     local requested
     if command:sub(1, 1) == "@" then
       requested, command = command:match("^@(%S+)%s*(.*)$")
-      if not requested then return notify("Use :rexr restart @host or :rexr restart @local.") end
+      if not requested then return notify("Use :RexR restart @host or :RexR restart @local.") end
     end
     if previous and previous.ssh and not requested then
       return notify(replace_existing and "Restart R in the SSH pane." or "Start R in the SSH pane.")
@@ -405,6 +404,7 @@ function M.setup(opts)
       launching = false
       if err then return notify(err) end
       if message then log_launch(message) end
+      refresh(vim.api.nvim_get_current_buf())
     end
 
     local function open_split(anchor, close_old)
@@ -461,7 +461,7 @@ function M.setup(opts)
         local known_launch = remembered and previous.host == host and previous.started_pid
           and previous.started_pid == prior.foreground.pid
         if command == "" and not known_launch then
-          return finish("The launch command for this linked R process is unknown. Use :rexr restart <command>.")
+          return finish("The launch command for this linked R process is unknown. Use :RexR restart <command>.")
         end
         if is_r(prior.child) then return open_split(anchor, true) end
         local shell = parent_shell(prior)
@@ -477,24 +477,29 @@ function M.setup(opts)
   end
 
   local function send_expression(buf, expression)
+    if vim.bo[buf].filetype ~= "r" then
+      if expression:find("<object>", 1, true) then return notify("Use <object> in an R buffer.") end
+      buf = source_buffer()
+      if not buf then return notify("Start or link a console in an R buffer first.") end
+    end
     local code = expand_object(expression)
     if not code then return notify("Place the cursor on an R object name.") end
     send(buf, { code })
   end
 
   local description = "Rex R console commands"
-  local function attach(buf)
-    if attached[buf] then return end
-    local bindings = { maps = {} }
-    attached[buf] = bindings
+  local function attach(buf, is_r)
     vim.api.nvim_buf_create_user_command(buf, "RexR", function(args)
       -- Keep expressions and launch commands intact, including quotes and pipes.
       local action, rest = args.args:match("^(%S+)%s*(.*)$")
-      if args.range > 0 and action ~= "send" then return notify("Only :rexr send accepts a range.") end
+      if not is_r and (action ~= "send" or rest == "" or args.range > 0) then
+        return notify("Outside R buffers, use :RexR send <expression>.")
+      end
+      if args.range > 0 and action ~= "send" then return notify("Only :RexR send accepts a range.") end
       if not action then return launch_console(buf, "", false) end
       if action == "restart" then return launch_console(buf, rest, true) end
       if action == "link" or action == "link!" then return link(buf, vim.trim(rest), action == "link!") end
-      if action ~= "send" then return notify("Use :rexr to start R, or :rexr send, :rexr restart, or :rexr link.") end
+      if action ~= "send" then return notify("Use :RexR to start R, or :RexR send, :RexR restart, or :RexR link.") end
       if rest == "" then
         return send(buf, vim.api.nvim_buf_get_lines(buf, args.line1 - 1, args.line2, false))
       end
@@ -505,50 +510,21 @@ function M.setup(opts)
       complete = function(lead, line, pos)
         if not line:sub(1, pos):match("RexR%s+%S*$") then return {} end
         return vim.tbl_filter(function(name) return vim.startswith(name, lead) end,
-          { "send", "restart", "link" })
+          is_r and { "send", "restart", "link" } or { "send" })
       end,
     })
 
-    -- Neovim requires uppercase user commands. Only expand in command position.
-    local existing = vim.fn.maparg("rexr", "c", true, true)
-    if not existing.lhs or existing.desc == description then
-      bindings.abbrev = function()
-        local prefix = vim.fn.getcmdline():sub(1, vim.fn.getcmdpos() - 1)
-        if vim.fn.getcmdtype() == ":" and prefix:match("^%s*[%d%%.,$'<>+%-]*%s*rexr$") then
-          return "RexR"
-        end
-        return "rexr"
-      end
-      vim.keymap.set("ca", "rexr", bindings.abbrev, { buffer = buf, expr = true, desc = description })
-    end
-
-    local function map(mode, keys, rhs, desc)
-      if not keys or keys == "" then return end
-      local lhs = prefix .. keys
-      vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = desc })
-      table.insert(bindings.maps, { mode = mode, lhs = lhs, rhs = rhs })
-    end
-
-    map("n", mappings.link, "<Cmd>RexR link<CR>", "Link R console")
-    map("n", mappings.restart, "<Cmd>RexR restart<CR>", "Restart R console")
-    map("n", mappings.line, "<Cmd>RexR send<CR>", "Send line to Rex R")
-    map("n", mappings.paragraph, function() send(buf, paragraph(buf)) end, "Send paragraph to Rex R")
-    map("x", mappings.selection, function()
-      send(buf, vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), {
-        type = vim.fn.mode(), exclusive = vim.o.selection == "exclusive",
-      }))
-    end, "Send selection to Rex R")
-
-    for _, entry in ipairs(custom) do
-      local keys, action = entry[1], entry[2]
-      if type(action) == "function" then
-        map("n", keys, action, entry.desc)
-      else
-        -- Pass R source directly so Neovim never interprets it as key notation.
-        map("n", keys, function() send_expression(buf, action) end, entry.desc or action)
-      end
-    end
-    if opts.on_attach then opts.on_attach(buf) end
+    local maps = mappings.attach(buf, keys, is_r, {
+      expression = function(code) send_expression(buf, code) end,
+      paragraph = function() send(buf, paragraph(buf)) end,
+      selection = function()
+        send(buf, vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), {
+          type = vim.fn.mode(), exclusive = vim.o.selection == "exclusive",
+        }))
+      end,
+    })
+    attached[buf] = { maps = maps, is_r = is_r }
+    if is_r and opts.on_attach then opts.on_attach(buf) end
   end
 
   local function detach(buf)
@@ -559,9 +535,6 @@ function M.setup(opts)
     if cmd and (cmd.desc or cmd.definition) == description then
       vim.api.nvim_buf_del_user_command(buf, "RexR")
     end
-    if bindings.abbrev and vim.fn.maparg("rexr", "c", true, true).callback == bindings.abbrev then
-      vim.keymap.del("ca", "rexr", { buffer = buf })
-    end
     for _, map in ipairs(bindings.maps) do
       local current = vim.fn.maparg(map.lhs, map.mode, false, true)
       if current.buffer == 1 and (current.callback or current.rhs) == map.rhs then
@@ -570,22 +543,38 @@ function M.setup(opts)
     end
   end
 
-  local group = vim.api.nvim_create_augroup("RexR", { clear = true })
-  vim.api.nvim_create_autocmd("FileType", {
-    group = group, callback = function(event)
-      if event.match == "r" then
-        attach(event.buf)
-      elseif attached[event.buf] then
-        detach(event.buf)
+  local function forget(buf)
+    for i, id in ipairs(recent_r) do
+      if id == buf then
+        table.remove(recent_r, i)
+        return
       end
-    end,
+    end
+  end
+
+  refresh = function(buf)
+    local is_r = vim.bo[buf].filetype == "r"
+    forget(buf)
+    if is_r then table.insert(recent_r, 1, buf) end
+    local enabled = is_r or (opts.other_buffers ~= false and vim.bo[buf].buftype == "" and source_buffer())
+    if attached[buf] and (not enabled or attached[buf].is_r ~= is_r) then detach(buf) end
+    if enabled and not attached[buf] and (is_r or not vim.api.nvim_buf_get_commands(buf, {}).RexR) then
+      attach(buf, is_r)
+    end
+  end
+
+  local group = vim.api.nvim_create_augroup("RexR", { clear = true })
+  vim.api.nvim_create_autocmd({ "FileType", "BufEnter" }, {
+    group = group, callback = function(event) refresh(event.buf) end,
   })
-  vim.api.nvim_create_autocmd("BufWipeout", {
+  vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = group, callback = function(event)
+      forget(event.buf)
       attached[event.buf], buffer_links[event.buf], linking[event.buf] = nil, nil, nil
+      if event.buf ~= vim.api.nvim_get_current_buf() then refresh(vim.api.nvim_get_current_buf()) end
     end,
   })
-  if vim.bo.filetype == "r" then attach(vim.api.nvim_get_current_buf()) end
+  refresh(vim.api.nvim_get_current_buf())
 end
 
 return M
