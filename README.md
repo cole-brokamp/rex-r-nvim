@@ -17,8 +17,6 @@ To install from GitHub, add this entry to your [lazy.nvim](https://github.com/fo
 },
 ```
 
-For a local checkout, replace `"cole-brokamp/rex-r-nvim",` with `dir = vim.fn.expand("~/code/rex-r-nvim"),`.
-
 1. Restart Neovim inside Rex and open an `.R` file to load the plugin.
 2. Run `:RRestart` to open R on the right, or `:RLink` to choose an existing console.
 3. Put the cursor on `mean(c(2, 4, 6))` and run `:RSend`. R prints `[1] 4`.
