@@ -18,17 +18,19 @@ To install from GitHub, add this entry to your [lazy.nvim](https://github.com/fo
 ```
 
 1. Restart Neovim inside Rex and open an `.R` file to load the plugin.
-2. Run `:rexr restart` to open R on the right, or `:rexr link` to choose an existing console.
+2. Run `:rexr` to open R on the right, or `:rexr link` to choose an existing console.
 3. Put the cursor on `mean(c(2, 4, 6))` and run `:rexr send`. R prints `[1] 4`.
 
 ## Commands
 
 In an R buffer, type `:rexr` and a space, then press Tab to see the commands. Neovim expands `rexr` to `RexR`. Use `RexR` directly in mappings and scripts.
 
-R buffers share the console started with `:rexr restart`. Use `:rexr link` to choose a different console for the current buffer. Make sure R is ready for input before sending.
+R buffers share the console started with `:rexr`. Running it again preserves a running console and its workspace. Use `:rexr link` to choose a different console for the current buffer. Make sure R is ready for input before sending.
 
 | Command | What runs |
 | --- | --- |
+| `:rexr` | Start an R console if one is needed |
+| `:rexr restart` | Start a fresh R workspace |
 | `:rexr send` | Current line or visually selected lines |
 | `:10,20 rexr send` | Lines 10–20 |
 | `:%rexr send` | Entire file |
@@ -67,7 +69,9 @@ With `,` as your local leader, press `,dl` to load your package or `,O` on `iris
 
 Each `custom` entry maps a Normal mode shortcut to R code or a Lua function. The description is optional. All mappings are local to R buffers.
 
-## Restarting R
+## Starting and restarting R
+
+RexR prints the launch command in new R panes and includes it in the Neovim notification. The command shows the resolved executable and flags when using the default, or the exact shell command when you supply one. You can review the notification with `:messages`.
 
 **`:rexr restart` discards the current workspace.** Linked buffers stay connected.
 
@@ -94,7 +98,7 @@ Set these in `opts`. lazy.nvim passes them to `require("rex_r").setup()`.
 | --- | --- | --- |
 | `mappings` | [R buffer shortcuts](#optional-mappings) | None |
 | `on_attach` | Function called with the buffer number after mappings are set | None |
-| `command` | R launch command | See [Restarting R](#restarting-r) |
+| `command` | R launch command | See [Starting and restarting R](#starting-and-restarting-r) |
 | `host` | Host for new consoles | Session server |
 | `rex` | Rex executable | `"rex"` |
 | `server` | Rex server | `REX_SERVER` |

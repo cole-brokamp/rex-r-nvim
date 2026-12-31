@@ -93,6 +93,7 @@ require("rex_r").setup({ server = "", editor_block = "block:editor" })
 local default = r_buffer()
 local launch = "export TZ=UTC && R --no-restore"
 run("RexR restart " .. launch)
+assert(messages[#messages]:find("R command: " .. launch, 1, true))
 local linked = r_buffer()
 run("RexR link block:1")
 run("RexR restart")
@@ -218,9 +219,11 @@ local expression = [[iris |> plot(main = "A  |  B", xlab = 'x')]]
 run("RexR send " .. expression)
 assert(sent[12] == "block:4" and payload == expression)
 assert(vim.api.nvim_buf_get_changedtick(0) == tick)
-run("RexR", "Use :rexr send")
+local active_splits, active_closes = #splits, #closed
+run("RexR", "R is already running")
+assert(#splits == active_splits and #closed == active_closes and #sent == 12)
 run("1,2RexR send print(x)", "either a line range or an R expression")
-run("RexR sendx 1", "Use :rexr send")
+run("RexR sendx 1", "Use :rexr to start R")
 panes["block:4"] = "bash"
 run("RexR send grDevices::dev.new()", "not running R")
 panes["block:4"] = "R"
@@ -260,6 +263,7 @@ local function shell_restart(command, expected)
   assert(sent[before + 1] == "block:manual" and sent[before + 2] == "block:manual")
   assert(inputs[before + 1] == 'base::quit(save = "no")' and inputs[before + 2] == expected)
   assert(#launches == splits and #closed == closes)
+  assert(messages[#messages]:find("R command: " .. expected, 1, true))
 end
 local manual = r_buffer()
 run("RexR link block:manual")
@@ -467,4 +471,38 @@ assert(vim.fn.maparg(",p", "n") == "<Nop>")
 vim.api.nvim_set_current_buf(first_buf)
 run("normal ,dl")
 assert(sent[#sent] == launched)
+
+-- Bare :rexr starts after a console exits and leaves existing processes alone.
+package.loaded.rex_r = nil
+require("rex_r").setup({ server = "", editor_block = "block:editor" })
+r_buffer()
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { "1 + 1", "2 + 2" })
+local exe = vim.fn.exepath
+vim.fn.exepath = function(name)
+  return name == "R" and "/test R/bin/R" or exe(name)
+end
+local starts, stops = #launches, #closed
+run("1,2RexR", "accepts a range")
+assert(#launches == starts)
+type_keys(":rexr")
+assert(#launches == starts + 1)
+local default_command = "'/test R/bin/R' --no-save --no-restore --quiet"
+assert(messages[#messages]:find("R command: " .. default_command, 1, true))
+assert(vim.tbl_contains(splits[#splits], default_command))
+run("RexR", "R is already running")
+assert(#launches == starts + 1)
+panes["block:" .. #launches] = nil
+run("RexR")
+assert(#launches == starts + 2 and #closed == stops)
+local previous_pane = "block:" .. #launches
+panes[previous_pane] = "bash"
+run("RexR")
+assert(#launches == starts + 3 and #closed == stops and panes[previous_pane] == "bash")
+vim.fn.exepath = exe
+
+package.loaded.rex_r = nil
+require("rex_r").setup({ server = "", editor_block = "block:editor", command = launch })
+r_buffer()
+run("RexR")
+assert(launches[#launches] == launch and messages[#messages]:find("R command: " .. launch, 1, true))
 print("Rex R regression tests passed")

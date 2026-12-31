@@ -143,7 +143,7 @@ function M.setup(opts)
   local linking = {}
   local attached = {}
   local pending = {}
-  local restarting = false
+  local launching = false
 
   local function run(args, stdin, callback)
     local command = vim.list_extend(vim.deepcopy(rex), args)
@@ -169,7 +169,7 @@ function M.setup(opts)
   end
 
   local function link(buf, id, ssh_only)
-    if restarting then return notify("Wait for R to finish restarting.") end
+    if launching then return notify("Wait for R to finish starting or restarting.") end
     if linking[buf] then return notify("Finish choosing a Rex pane first.") end
     if not session then return notify("Start Neovim in Rex or configure the Rex session.") end
     local function select_pane(id, ssh, host)
@@ -209,7 +209,7 @@ function M.setup(opts)
         if not pane then
           if #choices == 0 then
             choose(nil)
-            return notify(ssh_only and "No SSH panes found." or "No R console found. Run :rexr restart to open one.")
+            return notify(ssh_only and "No SSH panes found." or "No R console found. Run :rexr to open one.")
           end
           return vim.ui.select(choices, {
             prompt = "Choose a pane running R",
@@ -259,10 +259,10 @@ function M.setup(opts)
     local code = table.concat(lines, "\n")
     if vim.trim(code) == "" then return end
     if linking[buf] then return notify("Finish choosing a Rex pane first.") end
-    if restarting then return notify("Wait for R to finish restarting.") end
+    if launching then return notify("Wait for R to finish starting or restarting.") end
     if not session then return notify("Start Neovim in Rex or configure the Rex session.") end
     local target = buffer_links[buf] or console
-    if not target then return notify("Run :rexr restart to open R, or :rexr link to select a pane.") end
+    if not target then return notify("Run :rexr to open R, or :rexr link to select a pane.") end
     pending[#pending + 1] = { target = target, code = code }
     if #pending == 1 then dispatch() end
   end
@@ -297,7 +297,7 @@ function M.setup(opts)
       if err then return callback(err) end
       wait_for(block, shell_ready, "The original shell did not return. Check the linked pane.", function(wait_err)
         if wait_err then return callback(wait_err) end
-        submit(block, launch or "R", function(start_err)
+        submit(block, launch, function(start_err)
           if start_err then return callback(start_err) end
           wait_for(block, is_r, "R did not start. Check the linked pane.", callback)
         end)
@@ -326,10 +326,12 @@ function M.setup(opts)
       argv[1] = vim.fn.exepath("R")
       if argv[1] == "" then return callback(nil, "R was not found on Neovim's PATH.") end
     end
+    local launched_command = launch or (vim.fn.shellescape(argv[1]) .. " " .. table.concat(argv, " ", 2))
     if not host then vim.list_extend(args, { "-c", directory, "--shell=none" }) end
     vim.list_extend(args, {
       "--label", label, "--",
-      "/bin/sh", "-c", [[printf '\033[?12h\033[1 q'; exec "$@"]], "rex-r",
+      "/bin/sh", "-c", [[printf '\033[?12h\033[1 q'; printf 'R command: %s\n' "$1"; shift; exec "$@"]],
+      "rex-r", launched_command,
     })
     vim.list_extend(args, argv)
     run(args, nil, function(result)
@@ -337,15 +339,15 @@ function M.setup(opts)
       local block = created and created.block_ids and created.block_ids[1]
       if not block then return callback(nil, err or "Rex did not return the new pane ID.") end
 
-      wait_for(block, is_r, "The replacement R process did not start.", function(start_err)
-        if not start_err then return callback(block) end
-        close_pane(block, function() callback(nil, start_err) end)
+      wait_for(block, is_r, "R did not start in the new split.", function(start_err)
+        if not start_err then return callback(block, nil, launched_command) end
+        close_pane(block, function() callback(nil, start_err .. "\nR command: " .. launched_command) end)
       end, true)
     end)
   end
 
-  local function restart(buf, command)
-    if restarting or next(linking) or #pending > 0 then return notify("Wait for the current R operation to finish.") end
+  local function launch_console(buf, command, replace_existing)
+    if launching or next(linking) or #pending > 0 then return notify("Wait for the current R operation to finish.") end
     if not session then return notify("Start Neovim in Rex or configure the Rex session.") end
     local linked = buffer_links[buf]
     local previous = linked or console
@@ -355,7 +357,7 @@ function M.setup(opts)
       if not requested then return notify("Use :rexr restart @host or :rexr restart @local.") end
     end
     if previous and previous.ssh and not requested then
-      return notify("Restart R in the SSH pane.")
+      return notify(replace_existing and "Restart R in the SSH pane." or "Start R in the SSH pane.")
     end
 
     local directory = vim.fn.getcwd()
@@ -370,16 +372,16 @@ function M.setup(opts)
     local launch = command ~= "" and command or remembered or opts.command
     -- An explicit destination opens a new split alongside a user-owned shell.
     local old = previous and (previous.owned or not requested) and previous.block
-    restarting = true
+    launching = true
 
     local function finish(err, message)
-      restarting = false
+      launching = false
       if err then return notify(err) end
       notify(message, vim.log.levels.INFO)
     end
 
-    local function replace(anchor, close_old)
-      start_r(anchor, host, directory, launch, function(block, err)
+    local function open_split(anchor, close_old)
+      start_r(anchor, host, directory, launch, function(block, err, launched_command)
         if not block then return finish(err) end
         -- All links share the same object, even after its pane disappears.
         local target = old and previous or {}
@@ -392,9 +394,13 @@ function M.setup(opts)
           buffer_links[buf] = target
         end
         local message = host and ("R launched on " .. host) or ("R launched from " .. directory)
+        message = message .. "\nR command: " .. launched_command
         if not close_old then return finish(nil, message) end
         close_pane(old, function(closed)
-          finish(closed.code ~= 0 and ("R restarted. " .. command_error(closed)) or nil, message)
+          if closed.code ~= 0 then
+            return finish("R restarted. " .. command_error(closed) .. "\nR command: " .. launched_command)
+          end
+          finish(nil, message)
         end)
       end)
     end
@@ -409,22 +415,27 @@ function M.setup(opts)
       end
       if current and current.placement == "placed" then anchor = current.block_id end
       if not anchor then return finish("No visible Rex editor or linked pane to split.") end
-      if not old or not current then return replace(anchor, false) end
-      if previous.owned then return replace(anchor, true) end
-      if current.host then
+      if not old or not current then return open_split(anchor, false) end
+      if replace_existing and previous.owned then return open_split(anchor, true) end
+      if current.host and not previous.owned then
         host = current.host
-        previous.host = host
+        if replace_existing then previous.host = host end
       end
 
       process(old, function(prior, process_error)
         if not prior then return finish(process_error) end
+        if not replace_existing then
+          if is_r(prior.foreground) then return finish(nil, "R is already running.") end
+          return open_split(anchor, false)
+        end
         if not is_r(prior.foreground) then return finish("The linked Rex pane is not running R.") end
-        if is_r(prior.child) then return replace(anchor, true) end
+        if is_r(prior.child) then return open_split(anchor, true) end
         local shell = parent_shell(prior)
         if not shell then return finish("Could not identify R's parent shell. Restart R in the linked pane.") end
-        restart_in_shell(old, shell, launch, function(start_err)
+        local shell_launch = launch or "R"
+        restart_in_shell(old, shell, shell_launch, function(start_err)
           if not start_err then previous.command = launch end
-          finish(start_err, "R launched in the linked shell.")
+          finish(start_err, "R launched in the linked shell.\nR command: " .. shell_launch)
         end)
       end)
     end)
@@ -445,9 +456,10 @@ function M.setup(opts)
       -- Keep expressions and launch commands intact, including quotes and pipes.
       local action, rest = args.args:match("^(%S+)%s*(.*)$")
       if args.range > 0 and action ~= "send" then return notify("Only :rexr send accepts a range.") end
-      if action == "restart" then return restart(buf, rest) end
+      if not action then return launch_console(buf, "", false) end
+      if action == "restart" then return launch_console(buf, rest, true) end
       if action == "link" or action == "link!" then return link(buf, vim.trim(rest), action == "link!") end
-      if action ~= "send" then return notify("Use :rexr send, :rexr restart or :rexr link.") end
+      if action ~= "send" then return notify("Use :rexr to start R, or :rexr send, :rexr restart, or :rexr link.") end
       if rest == "" then
         return send(buf, vim.api.nvim_buf_get_lines(buf, args.line1 - 1, args.line2, false))
       end
