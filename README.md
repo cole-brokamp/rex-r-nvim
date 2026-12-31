@@ -1,61 +1,110 @@
 # Rex R for Neovim
 
-Send R code from Neovim to a regular Rex terminal split. You can type directly in the R console, use its history and line editing, and see the code Neovim submits. The plugin also works with an R prompt you open over SSH.
+Run R code from Neovim in a Rex terminal pane. Start a console beside your script or link to one you already have open. You can still type in the console, browse its history, and see the code Neovim sends.
 
 ## Setup
 
-You need Neovim 0.11 or newer and a Rex CLI with terminal process inspection and `rex send --submit`. The prototype was tested with Rex `1.1.0-preview.2`. Local starts also need `R` on Neovim's `PATH`.
+You need Neovim 0.11 or newer and a Rex CLI that supports `rex send --submit`. Check for `--submit` with `rex send --help`. To start a local console, you also need `R` on Neovim’s `PATH`.
 
-Add this to `init.lua`, or put the repo on your runtime path with your plugin manager and call `setup()`:
+Install the plugin with your Neovim plugin manager and call `require("rex_r").setup()`. For a local checkout, add these lines to your `init.lua` and adjust the path to the repository.
 
 ```lua
 vim.opt.runtimepath:prepend(vim.fn.expand("~/code/rex-r-nvim"))
 require("rex_r").setup()
 ```
 
-Open an `.R` file in Neovim inside a Rex terminal, then run `:RRestart` to open the R split beside it. Move the cursor onto a line and press `,,` to send it. Other R buffers in that Neovim instance can use the same console.
+Start Neovim in a Rex pane so the plugin can find your session automatically.
+
+## Run your first line
+
+1. Open an `.R` file and add a line such as `mean(c(2, 4, 6))`.
+2. Run `:RRestart` to open R in a split to the right. If R is already running in another pane in the same Rex session, run `:RLink` and choose that pane.
+3. Put the cursor on the line and run `:RSend`. You should see `[1] 4` in the console.
 
 ## Commands
 
-| Command | Behavior |
+These commands are available in buffers with the `r` filetype.
+
+| Command | Action |
 | --- | --- |
-| `:RRestart` | Start or replace the local R console. R starts from Neovim's `:pwd`, so `:lcd` and `:tcd` work too. |
-| `:RRestart {shell command}` | Start R through your interactive login shell. Future restarts of that console reuse the command. |
-| `:RLink {pane-id}` | Link this buffer to an existing pane with R in the foreground. |
-| `:RLink! {pane-id}` | Link this buffer to an SSH pane. See the prompt setup below. |
-| `:RSend` | Send the current line or an Ex range such as `:10,20RSend` or `:%RSend`. |
-| `,,` | Send the current line in Normal mode. |
-| `,e` | Send the paragraph in Normal mode or the selection in Visual mode. |
+| `:RSend` | Run the current line. |
+| `:10,20RSend` | Run lines 10 through 20. |
+| `:%RSend` | Run the entire file. |
+| `:RLink` | Choose an existing console for this buffer by tab, pane label, and program. |
+| `:RRestart` | Start R or restart the linked console. |
+| `:RRestart {command}` | Use a custom launch command for this console. |
+| `:RRestart @host` | Start R on a Rex host in the same tab. |
+| `:RRestart @local` | Start R on the server that owns the session. |
 
-The default launch runs the `R` executable directly with `--no-save --no-restore --quiet`. A restart replaces the R process and its in-memory workspace. If you linked to a shell that runs R, the plugin opens a separate console and leaves that shell open.
+To run selected lines, select them in Visual mode and type `:RSend`. Neovim fills in the line range. Rex pastes the entire range and presses Enter once.
 
-For a shell alias or setup commands, use either of these forms:
+R buffers share the console you start with `:RRestart` unless you link them to another pane. When linking, choose a pane where R is ready for input. The plugin does not check the prompt.
 
-```vim
-:RRestart R --no-restore
-:RRestart export TZ=UTC && R --no-restore
-```
+## Optional key mappings
 
-## SSH consoles
-
-1. In the Rex pane you plan to use for SSH, run `echo "$REX_BLOCK"` and copy the full `block:…` ID.
-2. Connect over SSH and start R. At the R prompt, run `options(prompt = "Rex-R> ")`.
-3. In the Neovim buffer, run `:RLink! {pane-id}` and use the regular send commands.
-
-The plugin checks that SSH is in the foreground and that `Rex-R>` is the last visible line before sending. Restart remote R in the SSH pane and set the prompt again. The remote R working directory comes from the remote session.
-
-## Configuration
-
-By default the plugin gets the editor pane from `REX_BLOCK` and the server from `REX_SERVER`. The editor pane's ID also identifies its session. For a separate Rex install or when Neovim is outside Rex, pass these options as needed:
+The plugin leaves all keys unbound by default. To add shortcuts, customize your `setup()` call. Include only the actions you want to map.
 
 ```lua
 require("rex_r").setup({
-  rex = "rex",                  -- CLI name on PATH or an absolute path
-  server = "rex-dev",           -- Rex server name or address
-  session = "my-session",       -- session ID or name
-  editor_block = "block:…",     -- pane to split when opening the first console
-  mappings = false,             -- keep the commands and set your own maps
+  mappings = {
+    line = ",,",       -- Normal mode: run the current line
+    paragraph = ",e",  -- Normal mode: run the paragraph around the cursor
+    selection = ",e",  -- Visual mode: run the selected text
+  },
 })
 ```
 
-Run `:command R` in an R buffer to list its R commands. If Neovim uses an older Rex executable on `PATH`, set `rex` to the preview CLI that supports the commands above.
+These mappings apply only in R buffers. A paragraph is a group of lines separated from the surrounding code by blank lines. The selection mapping also works with part of a line.
+
+## Restarting R
+
+**Restarting R discards the current in-memory workspace.** Save anything you need first. Buffers sharing the console stay linked after a restart.
+
+- **If the plugin started R**, `:RRestart` opens a replacement on the same host and closes the old pane once R starts. Local consoles start in Neovim’s current directory (`:pwd`). The default command is `R --no-save --no-restore --quiet`.
+- **If you started R in a shell**, use `:RLink` to choose its pane. When R is ready for input, `:RRestart` quits R without saving, waits for the original shell, then runs `R` in that same pane. The shell keeps its working directory, aliases, and environment.
+
+To set a default launch command for both cases, add `command` to your `setup()` call.
+
+```lua
+require("rex_r").setup({
+  command = "R --no-restore",
+})
+```
+
+To override the default for one console, pass a command directly.
+
+```vim
+:RRestart export TZ=UTC && R --no-restore
+```
+
+Future restarts on the same host reuse the last successful command, including when you restart from a different linked buffer. For a manually started session, specify any extra flags you want to keep on the first restart.
+
+## Run R on another machine
+
+If your Rex CLI and session server support `rex split --host`, you can keep Neovim on your machine and run R on a different Rex host. Choose a host configured on the session server. For example, to use a host named `studio`, run `:RRestart @studio`. The R pane opens beside Neovim and you send code with `:RSend` as usual.
+
+R starts in the host’s home directory using its own `PATH`. To work in a project, give the host a command that changes directories before starting R.
+
+```vim
+:RRestart @studio cd ~/projects/analysis && R --no-restore
+```
+
+Only the code you send goes to the host. Files and packages need to be available there. To use that host by default for new consoles, set `host` in your configuration.
+
+```lua
+require("rex_r").setup({ host = "studio" })
+```
+
+Use `:RRestart` to stay on the current host or `:RRestart @local` to switch back. Switching hosts uses the configured default command unless you specify a new one. If the launch fails, the existing console stays linked.
+
+## Rex configuration
+
+If you run Neovim outside Rex or have multiple Rex installations, you can pass these options to `setup()`.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `rex` | `"rex"` | Choose the Rex executable by name or absolute path. |
+| `server` | `REX_SERVER` | Choose the Rex server that owns the session. |
+| `host` | Session server | Choose where new R consoles run by host label or ID. |
+| `session` | The editor pane’s session | Choose a Rex session by name or ID. |
+| `editor_block` | `REX_BLOCK` | Set the pane beside which to open the first R console. |
