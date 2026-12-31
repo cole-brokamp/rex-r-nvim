@@ -409,4 +409,62 @@ assert(payload == 'print("<object>")')
 vim.cmd("cnoreabbrev <buffer> rexr replacement")
 vim.bo.filetype = "python"
 assert(vim.fn.maparg("rexr", "c", true) == "replacement")
+
+-- User-defined mappings share the command's send path and filetype lifetime.
+package.loaded.rex_r = nil
+vim.g.maplocalleader = ","
+local attached, hovered = {}, nil
+local literal = [[cat("<CR> | 100%")]]
+local plugin = require("rex_r")
+local valid, err = pcall(plugin.setup, { mappings = { custom = { { "oops" } } } })
+assert(not valid and err:find("mappings.custom[1]", 1, true))
+plugin.setup({
+  server = "", editor_block = "block:editor",
+  mappings = {
+    prefix = "<localleader>", line = ",", paragraph = "e", selection = "e",
+    link = "sl", restart = "sr",
+    custom = {
+      { "dl", "devtools::load_all()", desc = "load all" },
+      { "O", "tibble::glimpse(<object>)" },
+      { "p", literal },
+      { "h", function() hovered = vim.api.nvim_get_current_buf() end, desc = "hover" },
+    },
+  },
+  on_attach = function(buf)
+    assert(vim.fn.maparg(",dl", "n", false, true).desc == "load all")
+    table.insert(attached, buf)
+  end,
+})
+local first_buf = r_buffer()
+run("normal ,sr")
+local launched = "block:" .. #launches
+run("normal ,dl")
+assert(sent[#sent] == launched and payload == "devtools::load_all()")
+local second_buf = r_buffer()
+assert(vim.deep_equal(attached, { first_buf, second_buf }))
+picked = "block:manual"
+run("normal ,sl")
+cursor("my.data$col", "col")
+run("normal ,O")
+assert(sent[#sent] == picked and payload == "tibble::glimpse(my.data$col)")
+run("normal ,,")
+assert(payload == "my.data$col")
+run("normal ,p")
+assert(payload == literal)
+local sends = #sent
+run("normal ,h")
+assert(hovered == second_buf and #sent == sends)
+cursor("df <- 1", " ")
+run("normal ,O", "cursor on an R object")
+assert(#sent == sends)
+vim.keymap.set("n", ",p", "<Nop>", { buffer = true })
+vim.bo.filetype = "python"
+check_commands(false)
+for _, lhs in ipairs({ ",sl", ",sr", ",dl", ",O", ",h" }) do
+  assert(vim.fn.maparg(lhs, "n") == "", lhs)
+end
+assert(vim.fn.maparg(",p", "n") == "<Nop>")
+vim.api.nvim_set_current_buf(first_buf)
+run("normal ,dl")
+assert(sent[#sent] == launched)
 print("Rex R regression tests passed")

@@ -113,6 +113,22 @@ function M.setup(opts)
   if opts.host ~= nil and (type(opts.host) ~= "string" or vim.trim(opts.host) == "") then
     error("rex_r: host must be a Rex host label or ID")
   end
+  local mappings = type(opts.mappings) == "table" and opts.mappings or {}
+  local prefix = mappings.prefix or ""
+  local custom = mappings.custom or {}
+  if type(prefix) ~= "string" or type(custom) ~= "table" or not vim.islist(custom) then
+    error("rex_r: mappings.prefix must be a string and mappings.custom must be a list")
+  end
+  for i, entry in ipairs(custom) do
+    if type(entry) ~= "table" or type(entry[1]) ~= "string" or entry[1] == ""
+      or not (type(entry[2]) == "function" or (type(entry[2]) == "string" and vim.trim(entry[2]) ~= ""))
+      or (entry.desc ~= nil and type(entry.desc) ~= "string") then
+      error(("rex_r: mappings.custom[%d] needs { keys, R code or Lua function, desc = ... }"):format(i))
+    end
+  end
+  if opts.on_attach ~= nil and type(opts.on_attach) ~= "function" then
+    error("rex_r: on_attach must be a function")
+  end
   configured = true
 
   local editor = opts.editor_block or vim.env.REX_BLOCK
@@ -414,8 +430,15 @@ function M.setup(opts)
     end)
   end
 
+  local function send_expression(buf, expression)
+    local code = expand_object(expression)
+    if not code then return notify("Place the cursor on an R object name.") end
+    send(buf, { code })
+  end
+
   local description = "Rex R console commands"
   local function attach(buf)
+    if attached[buf] then return end
     local bindings = { maps = {} }
     attached[buf] = bindings
     vim.api.nvim_buf_create_user_command(buf, "RexR", function(args)
@@ -429,9 +452,7 @@ function M.setup(opts)
         return send(buf, vim.api.nvim_buf_get_lines(buf, args.line1 - 1, args.line2, false))
       end
       if args.range > 0 then return notify("Choose either a line range or an R expression.") end
-      local code = expand_object(rest)
-      if not code then return notify("Place the cursor on an R object name.") end
-      send(buf, { code })
+      send_expression(buf, rest)
     end, {
       nargs = "*", range = true, desc = description,
       complete = function(lead, line, pos)
@@ -454,14 +475,15 @@ function M.setup(opts)
       vim.keymap.set("ca", "rexr", bindings.abbrev, { buffer = buf, expr = true, desc = description })
     end
 
-    local mappings = opts.mappings
-    if type(mappings) ~= "table" then return end
-    local function map(mode, lhs, rhs, desc)
-      if not lhs or lhs == "" then return end
+    local function map(mode, keys, rhs, desc)
+      if not keys or keys == "" then return end
+      local lhs = prefix .. keys
       vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = desc })
       table.insert(bindings.maps, { mode = mode, lhs = lhs, rhs = rhs })
     end
 
+    map("n", mappings.link, "<Cmd>RexR link<CR>", "Link R console")
+    map("n", mappings.restart, "<Cmd>RexR restart<CR>", "Restart R console")
     map("n", mappings.line, "<Cmd>RexR send<CR>", "Send line to Rex R")
     map("n", mappings.paragraph, function() send(buf, paragraph(buf)) end, "Send paragraph to Rex R")
     map("x", mappings.selection, function()
@@ -469,6 +491,17 @@ function M.setup(opts)
         type = vim.fn.mode(), exclusive = vim.o.selection == "exclusive",
       }))
     end, "Send selection to Rex R")
+
+    for _, entry in ipairs(custom) do
+      local keys, action = entry[1], entry[2]
+      if type(action) == "function" then
+        map("n", keys, action, entry.desc)
+      else
+        -- Pass R source directly so Neovim never interprets it as key notation.
+        map("n", keys, function() send_expression(buf, action) end, entry.desc or action)
+      end
+    end
+    if opts.on_attach then opts.on_attach(buf) end
   end
 
   local function detach(buf)
