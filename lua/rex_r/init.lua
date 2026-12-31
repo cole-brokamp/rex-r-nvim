@@ -392,6 +392,13 @@ function M.setup(opts)
       send(buf, vim.api.nvim_buf_get_lines(buf, args.line1 - 1, args.line2, false))
     end, { range = true, desc = "Send the current line or range to Rex R" })
 
+    command("RexR", function(args)
+      -- Keep the R expression intact, including quotes, pipes and whitespace.
+      local code = args.args:match("^send%s+(%S.*)$")
+      if not code then return notify("Use :RexR send {code}.") end
+      send(buf, { code })
+    end, { nargs = "*", desc = "Send an R expression with :RexR send {code}" })
+
     local mappings = opts.mappings
     if type(mappings) ~= "table" then return end
     local function map(mode, lhs, rhs, desc)

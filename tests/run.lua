@@ -122,7 +122,7 @@ assert(#sent == 4)
 
 local function check_commands(enabled)
   assert(vim.fn.exists(":RexLink") == 0 and vim.fn.exists(":RexSend") == 0)
-  for _, name in ipairs({ "RLink", "RRestart", "RSend" }) do
+  for _, name in ipairs({ "RLink", "RRestart", "RSend", "RexR" }) do
     assert((vim.fn.exists(":" .. name) == 2) == enabled, name)
   end
   for _, map in ipairs({ { "n", ",," }, { "n", ",e" }, { "x", ",e" } }) do
@@ -207,6 +207,22 @@ assert(sent[9] == "block:4" and payload == "x <- 5\nprint(x)")
 run("normal 0v3l,s")
 assert(sent[10] == "block:4" and payload == "x <-")
 vim.cmd("normal! \27")
+-- Direct expressions use this buffer's link without touching its contents.
+local tick = vim.api.nvim_buf_get_changedtick(0)
+vim.keymap.set("n", ",dl", "<Cmd>RexR send devtools::load_all()<CR>", { buffer = true })
+run("normal ,dl")
+assert(sent[11] == "block:4" and payload == "devtools::load_all()")
+local expression = [[iris |> plot(main = "A  |  B", xlab = 'x')]]
+run("RexR send " .. expression)
+assert(sent[12] == "block:4" and payload == expression)
+assert(vim.api.nvim_buf_get_changedtick(0) == tick)
+run("RexR send", "Use :RexR send")
+run("RexR sendx 1", "Use :RexR send")
+panes["block:4"] = "bash"
+run("RexR send grDevices::dev.new()", "not running R")
+panes["block:4"] = "R"
+assert(#sent == 12)
+vim.keymap.del("n", ",dl", { buffer = true })
 vim.keymap.set("n", ",p", "<Nop>", { buffer = true })
 vim.bo.filetype = "python"
 check_commands(false)
