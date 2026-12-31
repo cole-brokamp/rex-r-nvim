@@ -15,6 +15,11 @@ vim.notify = function(message, level, opts)
     notify(message, level, opts)
   end
 end
+local echo = vim.api.nvim_echo
+vim.api.nvim_echo = function(chunks, history, opts)
+  if history then table.insert(messages, chunks[1][1]) end
+  return echo(chunks, history, opts)
+end
 
 -- Keep Neovim's scheduled callbacks and buffer events real. Only replace the CLI.
 local system = vim.system
@@ -92,8 +97,11 @@ end
 require("rex_r").setup({ server = "", editor_block = "block:editor" })
 local default = r_buffer()
 local launch = "export TZ=UTC && R --no-restore"
+local messagesopt, more = vim.o.messagesopt, vim.o.more
 run("RexR restart " .. launch)
 assert(messages[#messages]:find("R command: " .. launch, 1, true))
+assert(vim.api.nvim_exec2("messages", { output = true }).output:find("R command: " .. launch, 1, true))
+assert(vim.o.messagesopt == messagesopt and vim.o.more == more)
 local linked = r_buffer()
 run("RexR link block:1")
 run("RexR restart")

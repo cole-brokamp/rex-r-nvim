@@ -71,7 +71,7 @@ Each `custom` entry maps a Normal mode shortcut to R code or a Lua function. The
 
 ## Starting and restarting R
 
-RexR prints the launch command in new R panes and includes it in the Neovim notification. The command shows the resolved executable and flags when using the default, or the exact shell command when you supply one. You can review the notification with `:messages`.
+New R panes show the directory where Rex starts the launcher and the exact launch command. With the default launcher, the command includes the executable and flags. In Neovim, the launch command goes to `:messages` without a prompt.
 
 **`:rexr restart` discards the current workspace.** Linked buffers stay connected.
 

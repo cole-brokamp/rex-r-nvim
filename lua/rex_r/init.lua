@@ -5,6 +5,22 @@ local function notify(message, level)
   vim.notify(message, level or vim.log.levels.WARN, { title = "Rex R" })
 end
 
+local function log_launch(message)
+  -- :silent skips message history too. Disable prompts just for this entry.
+  local messagesopt, more = vim.o.messagesopt, vim.o.more
+  local options = vim.opt.messagesopt:get()
+  options["hit-enter"], options.wait = nil, "0"
+  vim.opt.messagesopt = options
+  vim.o.more = false
+  local ok, err = pcall(function()
+    vim.api.nvim_echo({ { message } }, true, {})
+    vim.cmd.redraw({ bang = true })
+    vim.api.nvim_echo({ { "" } }, false, {})
+  end)
+  vim.o.more, vim.o.messagesopt = more, messagesopt
+  if not ok then error(err) end
+end
+
 local function command_error(result)
   local stderr = vim.trim(result.stderr or "")
   return stderr ~= "" and stderr or "Rex command failed."
@@ -330,7 +346,12 @@ function M.setup(opts)
     if not host then vim.list_extend(args, { "-c", directory, "--shell=none" }) end
     vim.list_extend(args, {
       "--label", label, "--",
-      "/bin/sh", "-c", [[printf '\033[?12h\033[1 q'; printf 'R command: %s\n' "$1"; shift; exec "$@"]],
+      "/bin/sh", "-c", [[
+        printf '\033[?12h\033[1 q'
+        printf 'R launch directory: %s\nR command: %s\n' "$(pwd -P)" "$1"
+        shift
+        exec "$@"
+      ]],
       "rex-r", launched_command,
     })
     vim.list_extend(args, argv)
@@ -377,7 +398,7 @@ function M.setup(opts)
     local function finish(err, message)
       launching = false
       if err then return notify(err) end
-      notify(message, vim.log.levels.INFO)
+      if message then log_launch(message) end
     end
 
     local function open_split(anchor, close_old)
@@ -425,7 +446,10 @@ function M.setup(opts)
       process(old, function(prior, process_error)
         if not prior then return finish(process_error) end
         if not replace_existing then
-          if is_r(prior.foreground) then return finish(nil, "R is already running.") end
+          if is_r(prior.foreground) then
+            finish()
+            return notify("R is already running.", vim.log.levels.INFO)
+          end
           return open_split(anchor, false)
         end
         if not is_r(prior.foreground) then return finish("The linked Rex pane is not running R.") end
