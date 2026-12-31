@@ -348,7 +348,13 @@ function M.setup(opts)
       "--label", label, "--",
       "/bin/sh", "-c", [[
         printf '\033[?12h\033[1 q'
-        printf 'R launch directory: %s\nR command: %s\n' "$(pwd -P)" "$1"
+        cwd=$(pwd -P)
+        if [ -n "${HOME:-}" ]; then
+          case "$cwd" in
+            "$HOME" | "$HOME"/*) cwd="~${cwd#"$HOME"}" ;;
+          esac
+        fi
+        printf '%s ❯ %s\n' "$cwd" "$1"
         shift
         exec "$@"
       ]],
