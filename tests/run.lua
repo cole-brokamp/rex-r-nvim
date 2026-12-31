@@ -72,7 +72,7 @@ local function run(command, warning)
   local before = #messages
   vim.cmd(command)
   assert(vim.wait(1500, function()
-    return pending == 0 and (not command:match("^RRestart") or #messages > before)
+    return pending == 0 and (not command:match("^RexR restart") or #messages > before)
   end, 1), command)
   if warning then
     assert(#messages == before + 1 and messages[#messages]:find(warning, 1, true), vim.inspect(messages))
@@ -92,16 +92,16 @@ end
 require("rex_r").setup({ server = "", editor_block = "block:editor" })
 local default = r_buffer()
 local launch = "export TZ=UTC && R --no-restore"
-run("RRestart " .. launch)
+run("RexR restart " .. launch)
 local linked = r_buffer()
-run("RLink block:1")
-run("RRestart")
+run("RexR link block:1")
+run("RexR restart")
 assert(launches[2] == launch and vim.deep_equal(closed, { "block:1" }))
 
 local other = r_buffer()
-run("RLink block:2")
+run("RexR link block:2")
 panes["block:2"] = nil
-run("RRestart")
+run("RexR restart")
 assert(launches[3] == launch and #closed == 1)
 for _, buf in ipairs({ default, linked, other }) do
   vim.api.nvim_set_current_buf(buf)
@@ -110,7 +110,7 @@ end
 assert(vim.deep_equal(sent, { "block:3", "block:3", "block:3" }))
 
 -- An SSH link must stay remote even if the same ID is a managed local console.
-run("RLink! block:3")
+run("RexR link! block:3")
 run("RexR send", "not running SSH")
 assert(#sent == 3)
 panes["block:3"] = "ssh"
@@ -122,10 +122,11 @@ assert(#sent == 4)
 
 local function check_commands(enabled)
   assert(vim.fn.exists(":RexLink") == 0 and vim.fn.exists(":RexSend") == 0)
-  assert(vim.fn.exists(":RSend") == 0)
-  for _, name in ipairs({ "RLink", "RRestart", "RexR" }) do
-    assert((vim.fn.exists(":" .. name) == 2) == enabled, name)
+  for _, name in ipairs({ "RSend", "RLink", "RRestart" }) do
+    assert(vim.fn.exists(":" .. name) == 0, name)
   end
+  assert((vim.fn.exists(":RexR") == 2) == enabled)
+  assert((vim.fn.maparg("rexr", "c", true, true).buffer == 1) == enabled)
   for _, map in ipairs({ { "n", ",," }, { "n", ",e" }, { "x", ",e" } }) do
     assert(vim.fn.maparg(map[2], map[1], false, true).buffer ~= 1, map[2])
   end
@@ -157,35 +158,35 @@ vim.ui.select = function(choices, opts, choose)
   choose(selected)
 end
 r_buffer()
-run("RLink!", "No SSH panes")
+run("RexR link!", "No SSH panes")
 panes["block:python"] = "python3"
 panes["block:remote"] = "ssh"
 picked = "block:remote"
-run("RLink")
+run("RexR link")
 assert(vim.tbl_count(items) == 2 and items[picked]:find("Project") and items[picked]:find("ssh"))
 assert(items["block:3"] and not items["block:python"])
 run("RexR send")
 assert(sent[5] == picked)
-run("RLink!")
+run("RexR link!")
 assert(vim.tbl_count(items) == 1 and items[picked])
 panes[picked] = "bash"
 run("RexR send", "not running SSH")
 assert(#sent == 5)
 picked = "block:3"
-run("RLink")
-run("RRestart")
+run("RexR link")
+run("RexR restart")
 assert(launches[4] == launch and closed[2] == "block:3")
 
 picked = nil
-run("RLink")
+run("RexR link")
 run("RexR send")
 assert(sent[6] == "block:4")
-run("RLink block:python")
+run("RexR link block:python")
 run("RexR send", "not running R")
 assert(#sent == 6)
 panes["block:manual"] = "radian"
 picked = "block:manual"
-run("RLink")
+run("RexR link")
 run("RexR send")
 assert(sent[7] == picked)
 panes[picked] = "bash"
@@ -199,7 +200,7 @@ require("rex_r").setup({
   mappings = { line = ",l", paragraph = ",p", selection = ",s" },
 })
 check_commands(true)
-run("RLink block:4")
+run("RexR link block:4")
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { "x <- 5", "print(x)", "", "y <- 3" })
 run("normal gg0,l")
 assert(sent[8] == "block:4" and payload == "x <- 5")
@@ -217,9 +218,9 @@ local expression = [[iris |> plot(main = "A  |  B", xlab = 'x')]]
 run("RexR send " .. expression)
 assert(sent[12] == "block:4" and payload == expression)
 assert(vim.api.nvim_buf_get_changedtick(0) == tick)
-run("RexR", "Use :RexR send")
+run("RexR", "Use :rexr send")
 run("1,2RexR send print(x)", "either a line range or an R expression")
-run("RexR sendx 1", "Use :RexR send")
+run("RexR sendx 1", "Use :rexr send")
 panes["block:4"] = "bash"
 run("RexR send grDevices::dev.new()", "not running R")
 panes["block:4"] = "R"
@@ -261,43 +262,43 @@ local function shell_restart(command, expected)
   assert(#launches == splits and #closed == closes)
 end
 local manual = r_buffer()
-run("RLink block:manual")
+run("RexR link block:manual")
 panes["block:manual"] = "R"
-shell_restart("RRestart", "R")
-shell_restart("RRestart " .. launch, launch)
+shell_restart("RexR restart", "R")
+shell_restart("RexR restart " .. launch, launch)
 r_buffer()
-run("RLink block:manual")
-shell_restart("RRestart", launch)
+run("RexR link block:manual")
+shell_restart("RexR restart", launch)
 vim.api.nvim_set_current_buf(manual)
-shell_restart("RRestart", launch)
+shell_restart("RexR restart", launch)
 
 -- Never send a launch command to a different shell or terminate an unknown parent.
 local before = #sent
 process_steps = { running, { foreground = { name = "bash", pid = 99 }, last_exit = {} } }
-run("RRestart", "original shell did not return")
+run("RexR restart", "original shell did not return")
 assert(#sent == before + 1 and payload == 'base::quit(save = "no")')
 process_steps = { { child = { name = "wrapper", pid = 10 }, foreground = running.foreground } }
-run("RRestart", "parent shell")
+run("RexR restart", "parent shell")
 panes["block:manual"] = "bash"
-run("RRestart", "not running R")
-run("RLink! block:remote")
-run("RRestart", "Restart R in the SSH pane")
+run("RexR restart", "not running R")
+run("RexR link! block:remote")
+run("RexR restart", "Restart R in the SSH pane")
 assert(#sent == before + 1 and #launches == 4 and #closed == 2)
 
 -- A configured command applies to both launch paths. An explicit override wins.
 package.loaded.rex_r = nil
 local configured = "R --vanilla"
 require("rex_r").setup({ server = "", editor_block = "block:editor", command = configured })
-run("RLink block:manual")
+run("RexR link block:manual")
 panes["block:manual"] = "R"
-shell_restart("RRestart", configured)
-shell_restart("RRestart " .. launch, launch)
-shell_restart("RRestart", launch)
+shell_restart("RexR restart", configured)
+shell_restart("RexR restart " .. launch, launch)
+shell_restart("RexR restart", launch)
 r_buffer()
-run("RRestart")
+run("RexR restart")
 assert(launches[5] == configured)
-run("RRestart " .. launch)
-run("RRestart")
+run("RexR restart " .. launch)
+run("RexR restart")
 assert(launches[6] == launch and launches[7] == launch)
 
 -- A native host split stays in the editor's Rex session. Its login environment
@@ -307,48 +308,105 @@ require("rex_r").setup({ server = "", editor_block = "block:editor", host = "stu
 local host_buf = r_buffer()
 local path, shell = vim.env.PATH, vim.env.SHELL
 vim.env.PATH, vim.env.SHELL = "/no-local-r", "/no-local-shell"
-run("RRestart")
+run("RexR restart")
 local first = splits[#splits]
 assert(hosts["block:8"] == "studio" and vim.tbl_contains(first, "R"))
 assert(not vim.tbl_contains(first, vim.fn.getcwd()) and not vim.tbl_contains(first, "--shell=none"))
 assert(first[4] == "-s" and first[5] == "block:editor" and first[6] == "-b" and first[7] == "block:editor")
-run("RRestart @other " .. launch)
+run("RexR restart @other " .. launch)
 assert(hosts["block:9"] == "other" and launches[9] == launch)
 assert(not vim.tbl_contains(splits[#splits], vim.env.SHELL))
 r_buffer()
 picked = "block:9"
-run("RLink")
-run("RRestart")
+run("RexR link")
+run("RexR restart")
 assert(hosts["block:10"] == "other" and launches[10] == launch)
 vim.api.nvim_set_current_buf(host_buf)
 run("RexR send")
 assert(sent[#sent] == "block:10")
 local closes = #closed
-run("RRestart @missing", "Unknown host")
-run("RRestart @", "Use :RRestart @host")
+run("RexR restart @missing", "Unknown host")
+run("RexR restart @", "Use :rexr restart @host")
 run("RexR send")
 assert(#closed == closes and #launches == 10 and sent[#sent] == "block:10")
 panes["block:10"] = nil
-run("RRestart")
+run("RexR restart")
 assert(hosts["block:11"] == "other" and launches[11] == launch)
 vim.env.PATH, vim.env.SHELL = path, shell
-run("RRestart @local R --quiet")
+run("RexR restart @local R --quiet")
 assert(not hosts["block:12"] and launches[12] == "R --quiet")
-run("RRestart")
+run("RexR restart")
 assert(not hosts["block:13"] and launches[13] == "R --quiet")
-run("RRestart @studio")
+run("RexR restart @studio")
 assert(hosts["block:14"] == "studio" and launches[14] ~= "R --quiet")
 
 -- A linked native pane carries its own host even if it disappears after linking.
 panes["block:external"], hosts["block:external"] = "R", "host:external"
 picked = "block:external"
-run("RLink")
+run("RexR link")
 panes[picked] = nil
-run("RRestart")
+run("RexR restart")
 assert(hosts["block:15"] == "host:external")
 panes["block:manual"] = "R"
-run("RLink block:manual")
+run("RexR link block:manual")
 local submits = #sent
-run("RRestart @studio")
+run("RexR restart @studio")
 assert(hosts["block:16"] == "studio" and #sent == submits and panes["block:manual"] == "R")
+-- Exercise the lowercase spelling through Neovim's command line.
+local function type_keys(keys)
+  vim.api.nvim_feedkeys(keys .. "\r", "xt", false)
+  assert(vim.wait(1500, function() return pending == 0 end, 1))
+end
+r_buffer()
+type_keys(":rexr restart @local")
+assert(panes["block:17"] == "R" and not hosts["block:17"])
+type_keys(":rexr link block:manual")
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { "iris", "mtcars", "cars" })
+type_keys(":1,2 rexr send")
+assert(sent[#sent] == "block:manual" and payload == "iris\nmtcars")
+type_keys("2GVj:rexr send")
+assert(payload == "mtcars\ncars")
+type_keys("gg:rexr send tibble::glimpse(<object>)")
+assert(payload == "tibble::glimpse(iris)")
+type_keys(":let g:abbreviation_test = 'rexr '")
+assert(vim.g.abbreviation_test == "rexr ")
+assert(vim.deep_equal(vim.fn.getcompletion("RexR re", "cmdline"), { "restart" }))
+run("1,2RexR restart", "accepts a range")
+assert(#launches == 17)
+
+-- Substitute names at the cursor only for explicit expressions.
+vim.keymap.set("n", ",hg", "<Cmd>RexR send tibble::glimpse(<object>)<CR>", { buffer = true })
+local function cursor(line, at)
+  vim.api.nvim_set_current_line(line)
+  vim.api.nvim_win_set_cursor(0, { 1, assert(line:find(at, 1, true)) - 1 })
+end
+cursor("print(my.data$col)", "data")
+run("normal ,hg")
+assert(payload == "tibble::glimpse(my.data)")
+cursor("print(my.data$col)", "col")
+run("RexR send list(<object>, class(<object>))")
+assert(payload == "list(my.data$col, class(my.data$col))")
+cursor("x <- datasets::iris", "iris")
+run("normal ,hg")
+assert(payload == "tibble::glimpse(datasets::iris)")
+cursor("df$`a % b`", "%")
+run("normal ,hg")
+assert(payload == "tibble::glimpse(df$`a % b`)")
+cursor("df <- 42", "df")
+run([[RexR send cat("<object>", <object>) # <object>]])
+assert(payload == [[cat("<object>", df) # <object>]])
+local before_object = #sent
+for _, at in ipairs({ " ", "<-", "42", "text", "comment" }) do
+  cursor('df <- 42 + "text" # comment', at)
+  run("RexR send str(<object>)", "cursor on an R object")
+end
+cursor("models[[1]]$data", "data")
+run("RexR send str(<object>)", "cursor on an R object")
+assert(#sent == before_object)
+cursor('print("<object>")', "print")
+run("RexR send")
+assert(payload == 'print("<object>")')
+vim.cmd("cnoreabbrev <buffer> rexr replacement")
+vim.bo.filetype = "python"
+assert(vim.fn.maparg("rexr", "c", true) == "replacement")
 print("Rex R regression tests passed")
