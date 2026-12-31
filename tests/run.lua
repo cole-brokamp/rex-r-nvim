@@ -41,9 +41,13 @@ vim.system = function(cmd, opts, done)
     end
     result.stdout = vim.json.encode({ blocks = blocks })
   elseif action == "block" and cmd[4] == "call" then
-    local name = assert(panes[cmd[8]], "Missing pane " .. cmd[8])
-    local info = table.remove(process_steps, 1) or { child = { name = "sh" }, foreground = { name = name } }
-    result.stdout = vim.json.encode(info)
+    local name = panes[cmd[8]]
+    if name then
+      local info = table.remove(process_steps, 1) or { child = { name = "sh" }, foreground = { name = name } }
+      result.stdout = vim.json.encode(info)
+    else
+      result = { code = 1, stderr = "Missing pane " .. cmd[8] }
+    end
   elseif action == "block" and cmd[4] == "close" then
     table.insert(closed, cmd[7])
     panes[cmd[7]] = nil
@@ -599,16 +603,26 @@ assert(sent[#sent] == "block:manual")
 panes["block:manual"] = "bash"
 count = #sent
 run("normal ,ds", "not running R")
+panes["block:manual"] = nil
+run("normal ,ds", "Check the pane or use :RexR link")
 assert(#sent == count)
 vim.api.nvim_buf_delete(r1, { force = true })
 run("normal ,ds")
 assert(sent[#sent] == "block:" .. #launches)
-vim.api.nvim_buf_delete(r2, { force = true })
+vim.cmd("bdelete! " .. r2)
 assert(vim.fn.exists(":RexR") == 0 and vim.fn.maparg(",ds", "n") == "")
 assert(vim.fn.maparg(",dc", "n") == "<Nop>")
 
+fresh()
+local unloaded = r_buffer()
+run("RexR link block:16")
+vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
+assert(vim.fn.maparg(",ds", "n", false, true).buffer == 1)
+vim.cmd("bunload! " .. unloaded)
+assert(vim.fn.exists(":RexR") == 0 and vim.fn.maparg(",ds", "n") == "")
+
 fresh({ command = launch, mappings = {
-  start = "go", quit = false, build_site = "db", which_key = false,
+  start = "go", quit = false, build_site = "dl", which_key = false,
   custom = { { "dt", "testthat::test_local()" }, { "f", "str(<object>)" } },
 } })
 local remapped = r_buffer()
@@ -617,7 +631,7 @@ run("normal ,go")
 vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
 vim.bo.filetype = "markdown"
 assert(vim.fn.maparg(",ds", "n") == "" and vim.fn.maparg(",f", "n") == "")
-run("normal ,db")
+run("normal ,dl")
 assert(payload == "devtools::build_site()")
 run("normal ,dt")
 assert(payload == "testthat::test_local()")

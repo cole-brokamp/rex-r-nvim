@@ -39,6 +39,12 @@ function M.resolve(opts)
     if keys[name] and type(keys[name]) ~= "string" then
       error("rex_r: mappings." .. name .. " must be a string or false")
     end
+    -- A remap wins over the previous default for that Normal mode key.
+    if name ~= "selection" and opts[name] then
+      for other, suffix in pairs(defaults) do
+        if other ~= "selection" and suffix == opts[name] and opts[other] == nil then keys[other] = nil end
+      end
+    end
   end
   for i, entry in ipairs(keys.custom) do
     if type(entry) ~= "table" or type(entry[1]) ~= "string" or entry[1] == ""

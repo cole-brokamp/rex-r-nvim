@@ -178,7 +178,9 @@ function M.setup(opts)
   -- Resolve at send time so an already-open YAML file follows changes of console.
   local function source_buffer()
     for _, buf in ipairs(recent_r) do
-      if buffer_links[buf] or console then return buf end
+      if (buffer_links[buf] or console) and vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "r" then
+        return buf
+      end
     end
   end
 
@@ -257,7 +259,7 @@ function M.setup(opts)
     end
 
     process(target.block, function(info, err)
-      if not info then return finish(err) end
+      if not info then return finish(err .. "\nCheck the pane or use :RexR link from an R buffer.") end
       local foreground = info.foreground
       if target.ssh then
         if type(foreground) ~= "table" or foreground.name ~= "ssh" then
@@ -547,7 +549,7 @@ function M.setup(opts)
     for i, id in ipairs(recent_r) do
       if id == buf then
         table.remove(recent_r, i)
-        return
+        return true
       end
     end
   end
@@ -567,11 +569,14 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd({ "FileType", "BufEnter" }, {
     group = group, callback = function(event) refresh(event.buf) end,
   })
-  vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
+  vim.api.nvim_create_autocmd({ "BufUnload", "BufDelete", "BufWipeout" }, {
     group = group, callback = function(event)
-      forget(event.buf)
-      attached[event.buf], buffer_links[event.buf], linking[event.buf] = nil, nil, nil
-      if event.buf ~= vim.api.nvim_get_current_buf() then refresh(vim.api.nvim_get_current_buf()) end
+      local buf = event.buf
+      linking[buf] = nil
+      -- Unloaded buffers can be revisited with their mappings and link intact.
+      if event.event ~= "BufUnload" then attached[buf], buffer_links[buf] = nil, nil end
+      local current = vim.api.nvim_get_current_buf()
+      if forget(buf) and buf ~= current then refresh(current) end
     end,
   })
   refresh(vim.api.nvim_get_current_buf())
