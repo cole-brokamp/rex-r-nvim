@@ -288,7 +288,7 @@ function M.setup(opts)
     local function poll()
       process(block, function(info, err)
         if not info then return callback(err) end
-        if ready(info.foreground) then return callback() end
+        if ready(info.foreground) then return callback(nil, info.foreground) end
         if type(info.last_exit) == "table" or vim.uv.hrtime() >= deadline then
           return callback(failure)
         end
@@ -446,7 +446,6 @@ function M.setup(opts)
       if replace_existing and previous.owned then return open_split(anchor, true) end
       if current.host and not previous.owned then
         host = current.host
-        if replace_existing then previous.host = host end
       end
 
       process(old, function(prior, process_error)
@@ -459,13 +458,19 @@ function M.setup(opts)
           return open_split(anchor, false)
         end
         if not is_r(prior.foreground) then return finish("The linked Rex pane is not running R.") end
+        local known_launch = remembered and previous.host == host and previous.started_pid
+          and previous.started_pid == prior.foreground.pid
+        if command == "" and not known_launch then
+          return finish("The launch command for this linked R process is unknown. Use :rexr restart <command>.")
+        end
         if is_r(prior.child) then return open_split(anchor, true) end
         local shell = parent_shell(prior)
         if not shell then return finish("Could not identify R's parent shell. Restart R in the linked pane.") end
-        local shell_launch = launch or "R"
-        restart_in_shell(old, shell, shell_launch, function(start_err)
-          if not start_err then previous.command = launch end
-          finish(start_err, "R launched in the linked shell.\nR command: " .. shell_launch)
+        restart_in_shell(old, shell, launch, function(start_err, foreground)
+          if not start_err then
+            previous.command, previous.host, previous.started_pid = launch, host, foreground.pid
+          end
+          finish(start_err, "R launched in the linked shell.\nR command: " .. launch)
         end)
       end)
     end)

@@ -75,10 +75,8 @@ New R panes show the launch directory and command as a prompt, such as `~/analys
 
 **`:rexr restart` discards the current workspace.** Linked buffers stay connected.
 
-- **Plugin-started R** opens in a replacement pane. Local consoles start in Neovim’s working directory with `R --no-save --no-restore --quiet`.
-- **Shell-started R** restarts in the same shell with `R`. Supply any flags you want to keep on the first restart.
-
-A custom command such as `:rexr restart R --vanilla` is reused on subsequent restarts on the same host.
+- **Plugin-started R** opens in a replacement pane. Local consoles start in Neovim’s working directory with `R --no-save --no-restore --quiet`. RexR reuses a custom command on subsequent restarts on the same host.
+- **Manually launched R** requires an explicit command such as `:rexr restart R --vanilla`. RexR reuses the same shell when it can identify R’s parent shell. A later `:rexr restart` reuses the command if the R process RexR launched is still running.
 
 ## Other Rex hosts
 

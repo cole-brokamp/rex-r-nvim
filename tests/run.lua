@@ -265,24 +265,37 @@ local running = {
 }
 local function shell_restart(command, expected)
   local before, splits, closes = #sent, #launches, #closed
-  process_steps = { running, running, { foreground = bash }, { foreground = bash }, running }
+  local replacement = vim.deepcopy(running)
+  replacement.foreground.pid = running.foreground.pid + 1
+  process_steps = { running, running, { foreground = bash }, { foreground = bash }, replacement }
   run(command)
   assert(#process_steps == 0 and #sent == before + 2)
   assert(sent[before + 1] == "block:manual" and sent[before + 2] == "block:manual")
   assert(inputs[before + 1] == 'base::quit(save = "no")' and inputs[before + 2] == expected)
   assert(#launches == splits and #closed == closes)
   assert(messages[#messages]:find("R command: " .. expected, 1, true))
+  running = replacement
 end
 local manual = r_buffer()
 run("RexR link block:manual")
 panes["block:manual"] = "R"
-shell_restart("RexR restart", "R")
+local before_restart = #sent
+process_steps = { running }
+run("RexR restart", "launch command for this linked R process is unknown")
+assert(#sent == before_restart and #launches == 4 and #closed == 2)
+shell_restart("RexR restart R", "R")
 shell_restart("RexR restart " .. launch, launch)
 r_buffer()
 run("RexR link block:manual")
 shell_restart("RexR restart", launch)
 vim.api.nvim_set_current_buf(manual)
 shell_restart("RexR restart", launch)
+local different_process = vim.deepcopy(running)
+different_process.foreground.pid = running.foreground.pid + 1
+before_restart = #sent
+process_steps = { different_process }
+run("RexR restart", "launch command for this linked R process is unknown")
+assert(#sent == before_restart and #launches == 4 and #closed == 2)
 
 -- Never send a launch command to a different shell or terminate an unknown parent.
 local before = #sent
@@ -297,13 +310,18 @@ run("RexR link! block:remote")
 run("RexR restart", "Restart R in the SSH pane")
 assert(#sent == before + 1 and #launches == 4 and #closed == 2)
 
--- A configured command applies to both launch paths. An explicit override wins.
+-- Configuration supplies the default for a new split, without guessing how a
+-- manually linked R was launched.
 package.loaded.rex_r = nil
 local configured = "R --vanilla"
 require("rex_r").setup({ server = "", editor_block = "block:editor", command = configured })
 run("RexR link block:manual")
 panes["block:manual"] = "R"
-shell_restart("RexR restart", configured)
+before_restart = #sent
+process_steps = { running }
+run("RexR restart", "launch command for this linked R process is unknown")
+assert(#sent == before_restart)
+shell_restart("RexR restart " .. configured, configured)
 shell_restart("RexR restart " .. launch, launch)
 shell_restart("RexR restart", launch)
 r_buffer()
