@@ -388,16 +388,16 @@ function M.setup(opts)
       restart(buf, args.args)
     end, { nargs = "?", desc = "Start or restart R with an optional @host and shell command" })
 
-    command("RSend", function(args)
-      send(buf, vim.api.nvim_buf_get_lines(buf, args.line1 - 1, args.line2, false))
-    end, { range = true, desc = "Send the current line or range to Rex R" })
-
     command("RexR", function(args)
       -- Keep the R expression intact, including quotes, pipes and whitespace.
-      local code = args.args:match("^send%s+(%S.*)$")
-      if not code then return notify("Use :RexR send {code}.") end
+      local action, code = args.args:match("^(%S+)%s*(.*)$")
+      if action ~= "send" then return notify("Use :RexR send [code].") end
+      if code == "" then
+        return send(buf, vim.api.nvim_buf_get_lines(buf, args.line1 - 1, args.line2, false))
+      end
+      if args.range > 0 then return notify("Choose either a line range or an R expression.") end
       send(buf, { code })
-    end, { nargs = "*", desc = "Send an R expression with :RexR send {code}" })
+    end, { nargs = "*", range = true, desc = "Send the current line, range or expression to Rex R" })
 
     local mappings = opts.mappings
     if type(mappings) ~= "table" then return end
@@ -407,7 +407,7 @@ function M.setup(opts)
       table.insert(bindings.maps, { mode = mode, lhs = lhs, rhs = rhs })
     end
 
-    map("n", mappings.line, "<Cmd>RSend<CR>", "Send line to Rex R")
+    map("n", mappings.line, "<Cmd>RexR send<CR>", "Send line to Rex R")
     map("n", mappings.paragraph, function() send(buf, paragraph(buf)) end, "Send paragraph to Rex R")
     map("x", mappings.selection, function()
       send(buf, vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), {

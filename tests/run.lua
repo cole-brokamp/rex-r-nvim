@@ -105,24 +105,25 @@ run("RRestart")
 assert(launches[3] == launch and #closed == 1)
 for _, buf in ipairs({ default, linked, other }) do
   vim.api.nvim_set_current_buf(buf)
-  run("RSend")
+  run("RexR send")
 end
 assert(vim.deep_equal(sent, { "block:3", "block:3", "block:3" }))
 
 -- An SSH link must stay remote even if the same ID is a managed local console.
 run("RLink! block:3")
-run("RSend", "not running SSH")
+run("RexR send", "not running SSH")
 assert(#sent == 3)
 panes["block:3"] = "ssh"
-run("RSend")
+run("RexR send")
 assert(#sent == 4)
 panes["block:3"] = "R"
-run("RSend", "not running SSH")
+run("RexR send", "not running SSH")
 assert(#sent == 4)
 
 local function check_commands(enabled)
   assert(vim.fn.exists(":RexLink") == 0 and vim.fn.exists(":RexSend") == 0)
-  for _, name in ipairs({ "RLink", "RRestart", "RSend", "RexR" }) do
+  assert(vim.fn.exists(":RSend") == 0)
+  for _, name in ipairs({ "RLink", "RRestart", "RexR" }) do
     assert((vim.fn.exists(":" .. name) == 2) == enabled, name)
   end
   for _, map in ipairs({ { "n", ",," }, { "n", ",e" }, { "x", ",e" } }) do
@@ -134,15 +135,15 @@ vim.bo.filetype = "python"
 check_commands(false)
 vim.bo.filetype = "r"
 check_commands(true)
-run("RSend", "not running SSH")
+run("RexR send", "not running SSH")
 assert(#sent == 4)
 
 vim.keymap.set("n", ",e", "<Nop>", { buffer = true })
-vim.cmd('command! -buffer RSend echo "replacement"')
+vim.cmd('command! -buffer RexR echo "replacement"')
 vim.bo.filetype = "python"
 assert(vim.fn.maparg(",e", "n") == "<Nop>")
 assert(vim.fn.maparg(",,", "n") == "")
-assert(vim.fn.exists(":RSend") == 2)
+assert(vim.fn.exists(":RexR") == 2)
 
 -- Discover local and SSH terminals without copying IDs or reading terminal history.
 local picked, items
@@ -163,12 +164,12 @@ picked = "block:remote"
 run("RLink")
 assert(vim.tbl_count(items) == 2 and items[picked]:find("Project") and items[picked]:find("ssh"))
 assert(items["block:3"] and not items["block:python"])
-run("RSend")
+run("RexR send")
 assert(sent[5] == picked)
 run("RLink!")
 assert(vim.tbl_count(items) == 1 and items[picked])
 panes[picked] = "bash"
-run("RSend", "not running SSH")
+run("RexR send", "not running SSH")
 assert(#sent == 5)
 picked = "block:3"
 run("RLink")
@@ -177,18 +178,18 @@ assert(launches[4] == launch and closed[2] == "block:3")
 
 picked = nil
 run("RLink")
-run("RSend")
+run("RexR send")
 assert(sent[6] == "block:4")
 run("RLink block:python")
-run("RSend", "not running R")
+run("RexR send", "not running R")
 assert(#sent == 6)
 panes["block:manual"] = "radian"
 picked = "block:manual"
 run("RLink")
-run("RSend")
+run("RexR send")
 assert(sent[7] == picked)
 panes[picked] = "bash"
-run("RSend", "not running R")
+run("RexR send", "not running R")
 assert(#sent == 7)
 
 -- Load a fresh setup with user-chosen keys, including an existing R buffer.
@@ -216,12 +217,27 @@ local expression = [[iris |> plot(main = "A  |  B", xlab = 'x')]]
 run("RexR send " .. expression)
 assert(sent[12] == "block:4" and payload == expression)
 assert(vim.api.nvim_buf_get_changedtick(0) == tick)
-run("RexR send", "Use :RexR send")
+run("RexR", "Use :RexR send")
+run("1,2RexR send print(x)", "either a line range or an R expression")
 run("RexR sendx 1", "Use :RexR send")
 panes["block:4"] = "bash"
 run("RexR send grDevices::dev.new()", "not running R")
 panes["block:4"] = "R"
 assert(#sent == 12)
+
+-- Without an expression, send the current line or the entire Ex range.
+vim.api.nvim_win_set_cursor(0, { 2, 0 })
+run("RexR send")
+assert(payload == "print(x)")
+run("1,2RexR send")
+assert(payload == "x <- 5\nprint(x)")
+vim.cmd("normal! 2GV2j\27")
+run("'<,'>RexR send")
+assert(payload == "print(x)\n\ny <- 3")
+run("%RexR send")
+assert(payload == "x <- 5\nprint(x)\n\ny <- 3")
+assert(#sent == 16)
+
 vim.keymap.del("n", ",dl", { buffer = true })
 vim.keymap.set("n", ",p", "<Nop>", { buffer = true })
 vim.bo.filetype = "python"
@@ -305,12 +321,12 @@ run("RLink")
 run("RRestart")
 assert(hosts["block:10"] == "other" and launches[10] == launch)
 vim.api.nvim_set_current_buf(host_buf)
-run("RSend")
+run("RexR send")
 assert(sent[#sent] == "block:10")
 local closes = #closed
 run("RRestart @missing", "Unknown host")
 run("RRestart @", "Use :RRestart @host")
-run("RSend")
+run("RexR send")
 assert(#closed == closes and #launches == 10 and sent[#sent] == "block:10")
 panes["block:10"] = nil
 run("RRestart")

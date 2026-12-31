@@ -19,7 +19,7 @@ To install from GitHub, add this entry to your [lazy.nvim](https://github.com/fo
 
 1. Restart Neovim inside Rex and open an `.R` file to load the plugin.
 2. Run `:RRestart` to open R on the right, or `:RLink` to choose an existing console.
-3. Put the cursor on `mean(c(2, 4, 6))` and run `:RSend`. R prints `[1] 4`.
+3. Put the cursor on `mean(c(2, 4, 6))` and run `:RexR send`. R prints `[1] 4`.
 
 ## Sending code
 
@@ -27,9 +27,9 @@ R buffers share the console started with `:RRestart`. Use `:RLink` to choose a d
 
 | Command | What runs |
 | --- | --- |
-| `:RSend` | Current line or visually selected lines |
-| `:10,20RSend` | Lines 10–20 |
-| `:%RSend` | Entire file |
+| `:RexR send` | Current line or visually selected lines |
+| `:10,20RexR send` | Lines 10–20 |
+| `:%RexR send` | Entire file |
 | `:RexR send devtools::load_all()` | The expression after `send` |
 
 ## Optional mappings
